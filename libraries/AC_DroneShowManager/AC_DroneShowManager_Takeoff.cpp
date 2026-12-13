@@ -91,6 +91,8 @@ void AC_DroneShowManager::notify_takeoff_started()
     size_t i, num_scenes;
     int32_t wall_clock_duration_msec;
     uint32_t wall_clock_duration_msec_unsigned;
+    float offset_m;
+    sb_error_t retval;
 
     // If the trajectory is circular (i.e. drone is supposed to land where it
     // took off from), tweak the end of the trajectory to account for placement
@@ -124,11 +126,22 @@ void AC_DroneShowManager::notify_takeoff_started()
         return;
     }
 
-    // Update the end of the trajectory
+    // Update the end of the trajectory. SB_EINVAL typically means that the new
+    // landing position does not fit the scaling factor of the trajectory.
     land_speed_mm_s = get_landing_speed_m_sec() * 1000.0f;   /* [mm/s] */
-    if (sb_trajectory_replace_end_to_land_at_with_terminal_velocity(
+    retval = sb_trajectory_replace_end_to_land_at_with_terminal_velocity(
         trajectory, &_trajectory_stats, end, land_speed_mm_s, land_speed_mm_s
-    ) != SB_SUCCESS) {
+    );
+    if (retval != SB_SUCCESS) {
+        // Horizontal distance between the actual and the planned takeoff position
+        offset_m = hypotf(
+            end.x - _trajectory_stats.initial_pos.x,
+            end.y - _trajectory_stats.initial_pos.y
+        ) / 1000.0f; /* [mm] --> [m] */
+        gcs().send_text(
+            MAV_SEVERITY_WARNING, "Landing correction failed: error %d, %.2fm",
+            static_cast<int>(retval), static_cast<double>(offset_m)
+        );
         return;
     }
 
