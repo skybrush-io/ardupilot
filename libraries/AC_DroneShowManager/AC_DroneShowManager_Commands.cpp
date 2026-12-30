@@ -435,7 +435,6 @@ bool AC_DroneShowManager::_handle_time_axis_configuration_packet(void* data, uin
     CustomPackets::time_axis_config_header_t* header;
     CustomPackets::time_axis_config_scene_header_t* scene_header;
     CustomPackets::time_axis_config_scene_entry_t* entry;
-    uint64_t epoch_msec;
     uint8_t num_scenes, num_entries, scene_index, entry_index;
     uint8_t *ptr, *end;
     sb_screenplay_t new_screenplay;
@@ -478,9 +477,6 @@ bool AC_DroneShowManager::_handle_time_axis_configuration_packet(void* data, uin
         }
     }
 
-    // Remember the sequence number
-    _last_time_axis_config_seq_no = header->seq_no;
-
     // Check whether we can accept this time axis configuration packet given its header
     // and the current state of the drone show manager. If we cannot, we ignore the
     // packet and return false.
@@ -488,32 +484,6 @@ bool AC_DroneShowManager::_handle_time_axis_configuration_packet(void* data, uin
         return false;
     }
 
-    // Figure out the epoch relative to which all origin fields in the packet will be
-    // interpreted
-    if (uses_gps_time_for_show_start()) {
-        // When using GPS time for show start, the origin is assumed to be an absolute
-        // time in milliseconds since the UNIX epoch, written in the header, and we
-        // use this to update the SHOW_START_TIME parameter.
-        epoch_msec = header->start_time_msec;
-        if (epoch_msec > 0) {
-            // Start time set, but we need to convert from milliseconds to seconds
-            // since the start of the GPS week
-            uint64_t epoch_msec_since_gps_time_origin = epoch_msec - UNIX_OFFSET_MSEC;
-            set_scheduled_start_time_in_gps_time_of_week(
-                (epoch_msec_since_gps_time_origin / 1000) % GPS_WEEK_LENGTH_SEC,
-                epoch_msec_since_gps_time_origin % 1000
-            );
-        } else {
-            // Start time not set
-            set_scheduled_start_time_in_gps_time_of_week(-1, 0);
-        }
-    } else {
-        // When using the internal clock for show start, the origin is assumed to be
-        // relative to the show start time. This is not really recommended but we need
-        // to handle it nevertheless.
-        epoch_msec = 0;
-    }
-    
     // We need to be extra careful here; if an error happens while we are setting up the
     // new scenes, we want to leave the existing screenplay intact. Therefore, we first
     // create a new screenplay, and then swap it with the existing one only if everything
@@ -745,6 +715,29 @@ bool AC_DroneShowManager::_handle_time_axis_configuration_packet(void* data, uin
 
 exit:
     if (success) {
+        // Remember the sequence number only after validation and scene setup succeeded
+        _last_time_axis_config_seq_no = header->seq_no;
+
+        // Update SHOW_START_TIME only when committing the new screenplay
+        if (uses_gps_time_for_show_start()) {
+            // When using GPS time for show start, the origin is assumed to be an absolute
+            // time in milliseconds since the UNIX epoch, written in the header, and we
+            // use this to update the SHOW_START_TIME parameter.
+            uint64_t epoch_msec = header->start_time_msec;
+            if (epoch_msec > 0) {
+                // Start time set, but we need to convert from milliseconds to seconds
+                // since the start of the GPS week
+                uint64_t epoch_msec_since_gps_time_origin = epoch_msec - UNIX_OFFSET_MSEC;
+                set_scheduled_start_time_in_gps_time_of_week(
+                    (epoch_msec_since_gps_time_origin / 1000) % GPS_WEEK_LENGTH_SEC,
+                    epoch_msec_since_gps_time_origin % 1000
+                );
+            } else {
+                // Start time not set
+                set_scheduled_start_time_in_gps_time_of_week(-1, 0);
+            }
+        }
+
         // Clean up the old screenplay and replace it with the new one
         sb_screenplay_destroy(&_screenplay);
         _screenplay = new_screenplay;
